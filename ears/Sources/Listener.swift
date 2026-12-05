@@ -439,7 +439,8 @@ final class Listener {
     /// The device actually opened is written to the log once per engine.
     private var openedLogged = false
 
-    private func startEngine() -> Bool {
+    /// `retried`: this is already the second try, on a new engine (see the end).
+    private func startEngine(retried: Bool = false) -> Bool {
         if engine.isRunning { return true }
         if Date() < closedUntil { return false }
         // Another microphone than the one this engine was made for (a headset plugged in, the Mac default
@@ -547,7 +548,15 @@ final class Listener {
                 Log.write("microphone \"\(microphone)\" could not start (\(error.localizedDescription)): using the Mac default")
                 failedMicrophone = microphone
                 freshEngine()
-                return startEngine()
+                return startEngine(retried: retried)
+            }
+            // The engine can keep the microphone's old sound format after the sound devices changed. Then it
+            // never starts again (seen 04.12.2026: error -10868 after earbuds came and went, on every try for
+            // 9 hours, until the app was restarted). A new engine reads the microphone's format again.
+            if !retried {
+                Log.write("the microphone could not start (\(error.localizedDescription)): trying again with a new engine")
+                freshEngine()
+                return startEngine(retried: true)
             }
             fail("The microphone could not start: \(error.localizedDescription)")
             return false
