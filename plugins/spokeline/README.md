@@ -47,83 +47,120 @@ Install it in Claude Code:
 
 ## What Spokeline does on your computer
 
-This section lists everything Spokeline sends, runs and writes, so you can check it before you install.
+This section lists everything Spokeline's mod (`hooks/register.js`) sends, runs, writes and submits, so you
+can check it before you install. Spokeline has no other hooks.
 
-### What it sends, and where
+### What the mod sends, and where
 
-- **Your spoken words go to the chat you are talking to, as your own message**, the same as typing them.
-  Spokeline adds nothing to them. In a voice conversation, the voice assistant may first put your request
-  into clear words; it is sent only after you say "yes".
-- **One addition to Claude's work:** if you say something by voice while Claude is busy with a task,
-  Spokeline passes it on with the result of Claude's next step, as: *While you were working, the user changed
-  course (by voice): "…"*.
-- **Small Claude model calls**, made through Claude Code itself with your own Claude account (Haiku; for the
-  voice conversation, Sonnet when Haiku is busy). Nothing goes to any other AI service. They are used to:
-  - shorten Claude's answer before it is spoken (set "How answers are shortened" to **simple** to do this
-    without a model call);
-  - hold the voice conversation. That call gets what you just said, the conversation so far, the project
-    folder's name, the last 40 messages of this chat, what Claude is doing now, and the names of your other
-    open chats;
-  - say in a few words what Claude or a helper is doing right now.
-- **Helper agents:** when you ask for a background check, Spokeline starts at most 2 helper agents in this
-  chat. Each gets your task plus this instruction: *"You are a background helper: the developer is busy with
-  other work and will hear a short spoken summary of your answer. Do the research or checks needed, change
-  no files unless the task says so, and end with a short, plain answer: what you found, with the key numbers
-  or facts."*
-- **Downloads** (nothing else goes over the network, and there is no analytics):
-  - the natural voice and, on Windows, the speech recognition: open-source models and the sherpa-onnx
-    engine from github.com/k2-fsa/sherpa-onnx, only after you choose Download;
-  - on Windows, the Spokeline helper from
-    [this project's releases page](https://github.com/Volodymyr-Usov/spokeline/releases). It is checked
-    against a SHA-256 fingerprint before it is used.
+- **To this chat, as your own message** (`$.prompt.submit`): what you said, or the task the voice assistant
+  agreed with you. See "What the mod puts in the prompts it submits" below.
+- **To Anthropic, through Claude Code with your own Claude account** (`$.model.complete`, model Haiku; for
+  the voice conversation, Sonnet when Haiku is busy). Nothing goes to any other AI service. Each call carries:
+  - **shortening an answer before it is spoken:** Claude's final answer, up to 12,000 characters. Set "How
+    answers are shortened" to **simple** to do this without a model call;
+  - **the voice conversation:** what you just said, the conversation so far, the project folder's name, the
+    last 40 messages of this chat (their text and the names of the tools used, up to 30,000 characters), what
+    Claude is doing now, the names of your other open chats, and the state of any helper agents;
+  - **a quick "got it":** what you just said, up to 2,000 characters;
+  - **spoken progress lines:** a plain description of Claude's or a helper's latest steps, such as "run the
+    command npm test" (for a helper, also the first 50 characters of its task);
+  - **a finished helper's result:** the helper's answer, up to 12,000 characters.
+- **To helper agents in this chat** (`$.agent.spawn`): see "What the mod gives the agents it starts".
+- **Downloads.** Nothing else goes over the network, and there is no analytics:
+  - **Windows only:** the Spokeline helper (58 MB, once) from
+    `https://github.com/Volodymyr-Usov/spokeline/releases/download/ears-windows-<version>/SpokelineEars.exe`,
+    with `curl.exe` (see the programs below). It is checked against a SHA-256 fingerprint written in the mod
+    before it is used. Claude Code's own web call (`$.http.fetch`) can't do this download: it reads at most
+    4 MiB per call.
+  - **The natural voice, and on Windows the speech recognition:** open-source models and the sherpa-onnx
+    engine from `github.com/k2-fsa/sherpa-onnx`, only after you choose Download. The helper program downloads
+    them, not the mod; the mod asks for it by writing `~/.spokeline/voice/install.request`.
 
-### Programs it runs, and why
+### Programs the mod runs, and why
+
+The mod runs these programs with `$.process.run`:
 
 - **Mac:**
-  - the Spokeline Ears helper in this plugin (`bin/SpokelineEars.app`, started with `/usr/bin/open`). It
-    listens to the microphone, turns speech into text with Apple's on-device recognition, removes the
-    computer's own voice from what the microphone hears, and watches the push-to-talk key;
-  - `/usr/bin/say`, to list the built-in voices and to speak when the natural voice is off;
-  - `sherpa-onnx-offline-tts` from the downloaded engine in `~/.spokeline/voice`, to make the natural voice.
-    The sound is played by the helper, or by `/usr/bin/afplay`, and stopped with `/usr/bin/pkill`;
-  - `/bin/mkdir` and `/bin/rm`, for its own folders and temporary sound files;
-  - VS Code's own `code` command, to bring a chat's VS Code window to the front when you switch chats.
+  - `/usr/bin/open -g -j <plugin folder>/helper/SpokelineEars.app`: starts the Spokeline Ears helper in the
+    background (once; a second copy quits at once). The helper listens to the microphone, turns speech into
+    text with Apple's on-device recognition, removes Spokeline's own voice from what the microphone hears,
+    and watches the push-to-talk key;
+  - `<plugin folder>/helper/SpokelineEars.app/Contents/MacOS/SpokelineEars --play <sound file> --stop-file
+    <file>`: plays the natural voice on the speakers chosen in `/spokeline`, and stops when the stop file
+    appears;
+  - `~/.spokeline/voice/engine/bin/sherpa-onnx-offline-tts --kokoro-model=… --kokoro-voices=…
+    --kokoro-tokens=… --kokoro-lexicon=… --sid=<voice> --num-threads=4 --output-filename=<sound file>
+    <sentence>`: makes the natural voice, one sentence at a time;
+  - `/usr/bin/say -v ?`: lists the Mac's built-in voices once at the start, to pick the most natural one.
+    The built-in voice itself speaks through Claude Code's own `$.audio.speak`;
+  - VS Code's own `code <project folder>`, from the VS Code that runs this chat: brings that chat's VS Code
+    window to the front when you switch chats by voice.
 - **Windows:**
-  - the Spokeline helper (`SpokelineEars.exe` in `%USERPROFILE%\.spokeline\bin`). It does the same jobs,
-    with the open-source Moonshine speech recognition;
-  - `curl.exe` (or PowerShell, if curl is missing), to download the helper, and `certutil.exe`, to check
-    its fingerprint;
-  - `cmd.exe`, to start the helper and to move or delete its download;
-  - VS Code's own command line (its `Code.exe`), to bring a chat's VS Code window to the front when you
-    switch chats.
+  - `cmd.exe /c start "" <helper>`: starts the Spokeline helper (`%USERPROFILE%\.spokeline\bin`) in the
+    background. It does the same jobs as on the Mac, with the open-source Moonshine speech recognition;
+  - `curl.exe -fsSL --retry 3 --create-dirs -o <file> <address above>`, or, where curl is missing,
+    `powershell.exe -NoProfile -NonInteractive -Command Invoke-WebRequest …`: downloads the helper, once;
+  - `certutil.exe -hashfile <file> SHA256`: checks the download's fingerprint;
+  - `cmd.exe /c move /y <download> <helper>`: puts the checked download in place;
+  - the helper itself: `--say <sentence> --voice <name> --out <sound file> --lexicon <file>` makes the
+    natural voice, `--play <sound file> --stop-file <file>` plays it, and `--say-system <text> --stop-file
+    <file>` speaks with Windows' built-in voice;
+  - VS Code's own command line (`Code.exe` running `resources/app/out/cli.js <project folder>`, as VS Code's
+    `code.cmd` does): brings that chat's VS Code window to the front when you switch chats by voice.
 
-### Files it writes
+The file paths in these commands and in the files below are not fixed text because they hold your home
+folder and the folder Claude Code installed the plugin in, which are different on every computer. The words
+to speak change each time.
+
+### What the mod writes
 
 Only in `~/.spokeline` (Windows: `%USERPROFILE%\.spokeline`):
 
-- `config.json`: Spokeline's own settings, such as the listening mode, which chat your voice goes to, when the
-  voice was last used and after how many quiet minutes the microphone switches off;
-- `sessions/`, `inbox/`, `live/`: one small status file per open chat, what you said while it waits to be
-  sent, and the words while you are still speaking;
-- `permission/`: requests and spoken answers for "Approve by voice";
-- `voice/`: the downloaded speech engine and voices, and temporary sound files;
-- `bin/` (Windows only): the downloaded helper;
-- `ears.json`, `ears.log`, `log-*.txt`: the helper's status and logs, including what was sent to which
-  chat. You can delete them at any time.
+- `config.json`: **the mod is meant to edit this one settings file, Spokeline's own.** It holds the
+  listening mode, the push-to-talk key, the wake phrases, the language, the pause before sending, the chosen
+  microphone and speakers, which chat your voice goes to, when the voice was last used and after how many
+  quiet minutes the microphone switches off. The helper reads it too;
+- `sessions/<chat>.json`: a small status file for each open chat, every 2 seconds;
+- `log-<chat>.txt`: the last 300 lines of what the mod did in that chat, for fixing problems;
+- `voice/install.request`: asks the helper to download the natural voice (or the Windows speech pack);
+- `voice/tmp/`: temporary sound files and stop files, deleted after use, and an empty `.keep` file;
+- **Windows only:** `bin/SpokelineEars-<version>.exe`, the downloaded helper (`.part` while it downloads).
 
-It does not change Claude Code's settings, your project's files, or any instructions file such as
-`CLAUDE.md`.
+The helper program writes `inbox/` (what you said, until the chat sends it), `live/` (your words while you
+are still speaking), `ears.json` and `ears.log` (its status and log, including what was sent to which chat)
+and the downloads in `voice/`. You can delete any of these files at any time.
 
-### The permission hook ("Approve by voice", off unless you switch it on)
+The mod also keeps two small values in Claude Code's own plugin storage (`$.store`): the list of running
+helper agents, and whether you chose "Never ask again" for the natural voice.
 
-With **Approve by voice** switched on in the settings, and only while you are talking to a chat by voice,
-Spokeline reads Claude's permission requests aloud and lets you answer "yes" or "no". "Yes" allows that one
-request, and "no" refuses it. With no spoken answer within the wait time (20 seconds by default), or in any
-other case, the normal permission box appears. It never changes your permission settings or mode.
+It does not edit Claude Code's settings, your project's files, any build or start-up file, or any
+instructions file such as `CLAUDE.md`.
 
-The hook is `hooks/permission-hook.sh` on the Mac, which runs the helper in this plugin, and
-`hooks/permission-hook.mjs` on Windows, which needs Node.js. It reads and writes only files in
-`~/.spokeline/permission`.
+### What the mod gives the agents it starts
+
+Only when you ask for a background check (by voice, or with `/spokeline helper <task>`), the mod starts a
+helper agent in this chat with `$.agent.spawn`: type `general-purpose`, at most 2 at once. It gives the agent:
+
+- the description `[Spokeline helper]` followed by the first 50 characters of your task;
+- the prompt: your task, then this instruction: *"You are a background helper: the developer is busy with
+  other work and will hear a short spoken summary of your answer. Do the research or checks needed, change no
+  files unless the task says so, and end with a short, plain answer: what you found, with the key numbers or
+  facts."*
+
+Its finished notice is kept out of the chat, and Spokeline speaks a short version of its answer instead.
+
+### What the mod puts in the prompts it submits
+
+- **What you said, as your own message** (`$.prompt.submit`, as you): the words as they were heard, or, in a
+  voice conversation, the task the voice assistant wrote from what you said, which is sent only after you say
+  "yes". Spokeline adds nothing to it.
+- **With "Check before sending" on:** the words go into the input box first (`$.prompt.fill`), and are sent
+  only when you say "send".
+- **What you say while Claude works:** it is added to the result of Claude's next step, as: *While you were
+  working, the user changed course (by voice): "…". Take it into account now, and say briefly in your answer
+  how you used it.* If Claude has no next step, it is sent as a new message when Claude finishes.
+- **Helper agents' finished notices** are kept out of the chat (see above). Nothing else you or Claude Code
+  send is changed.
 
 ## Privacy
 

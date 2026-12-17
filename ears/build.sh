@@ -1,11 +1,11 @@
 #!/bin/bash
-# Builds "Spokeline Ears" as a universal (Apple Silicon + Intel) Mac app into the plugin's bin folder.
+# Builds "Spokeline Ears" as a universal (Apple Silicon + Intel) Mac app into the plugin's helper folder.
 # Needs only the Xcode command line tools (swiftc). Run: ./ears/build.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-APP="$ROOT/plugins/spokeline/bin/SpokelineEars.app"
+APP="$ROOT/plugins/spokeline/helper/SpokelineEars.app"
 VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$ROOT/plugins/spokeline/.claude-plugin/plugin.json" | head -1)"
 BUILD="$(mktemp -d)"
 trap 'rm -rf "$BUILD"' EXIT

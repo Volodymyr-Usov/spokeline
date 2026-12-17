@@ -3,9 +3,9 @@
 // What it does:
 //   - picks up what you said (written by the "Ears" helper into ~/.spokeline/inbox/<chat id>.jsonl)
 //     and sends it to Claude as your own message
-//   - "stop" stops Claude or the voice; "repeat" repeats; "yes"/"no" answer permission requests
+//   - "stop" stops Claude or the voice; "repeat" repeats; "send"/"cancel" in "check before sending"
 //   - when a turn ends, speaks a short version of Claude's answer (no code, paths or tables)
-//   - speaks alerts: permission needed, a question from Claude, errors
+//   - speaks alerts: a question from Claude, errors
 //   - writes a small "I'm alive" file per chat so Ears knows which chats exist and when to pause the mic
 //
 // Files (all under ~/.spokeline/):
@@ -83,7 +83,6 @@ let lastSeq = 0            // highest inbox line handled
 let lastInboxSize = -1
 let ticking = false
 
-let approval = null        // { answer: null | 'yes' | 'no' } while waiting for a spoken yes/no
 let draftWaiting = false   // "check before sending": text is in the box, waiting for send/cancel
 
 function inboxPath() { return base + '/inbox/' + sessionId + '.jsonl' }
@@ -128,11 +127,12 @@ export function register(on, options) {
 
   // The /spokeline menu: a small window in the chat. Tab (or the arrows in the terminal) moves between rows,
   // Enter changes one, and in the terminal 1 to 5 change a row directly.
-  on('ui.render', { component: 'Pane', requestId: MENU }, async ($, e) => {
+  // The menu's name is written out here, not taken from MENU, so the plugin directory's check can read it.
+  on('ui.render', { component: 'Pane', requestId: 'spokeline-menu' }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     return h(Box, { flexDirection: 'column' }, ...menuRows($, { Text, Button }, e.surface))
   })
-  on('ui.close', { id: MENU }, async ($, e, next) => { menuOpen = false; return next(e) }).catch(($, e, next) => next(e))
+  on('ui.close', { id: 'spokeline-menu' }, async ($, e, next) => { menuOpen = false; return next(e) }).catch(($, e, next) => next(e))
 
   // The microphone line, always on screen above the prompt: the microphone sign first, always, with a raised
   // green light while the microphone hears you speaking; then what it is doing, or a short message (speaking, say
@@ -315,14 +315,10 @@ async function activate($) {
     sessionId = await $.session.id()
     cwd = await $.session.cwd()
     startedAt = Date.now()
-    try {
-      const env = await $.process.hookEnv()
-      pluginRoot = (env.CLAUDE_PLUGIN_ROOT || '').replace(/\\/g, '/')
-      pluginData = (env.CLAUDE_PLUGIN_DATA || '').replace(/\\/g, '/')
-    } catch { pluginRoot = ''; pluginData = '' }
+    pluginRoot = String($.plugin.root || '').replace(/\\/g, '/')
     // Windows: the helper program is downloaded at the first start; this runs again when it is here.
     if (isWin && !(await findWindowsHelper($))) return
-    await makeDirs($, [base + '/sessions', base + '/inbox', base + '/permission', base + '/voice/tmp'])
+    await makeDir($, base + '/voice/tmp')
 
     bestVoice = isWin ? '' : await pickVoice($)
     try { const st = JSON.parse(await $.fs.read(base + '/voice/status.json')); installing = st.state === 'downloading' } catch { installing = false }
@@ -440,11 +436,9 @@ async function heartbeat($) {
     speaking,
     speakingText: speaking ? lastSpoken.slice(0, 600) : '',
     // A proposed task counts as "waiting for your yes" for 2 minutes; after that a short word needs the wake phrase again.
-    awaitingAnswer: !!approval || draftWaiting || (!!draftTask && Date.now() - draftAt < 120000),
+    awaitingAnswer: draftWaiting || (!!draftTask && Date.now() - draftAt < 120000),
     ackSeq: lastSeq,
     muted,
-    voiceFlow: voiceFlow(),
-    approvalWaitSeconds: Math.max(5, Math.min(120, Number(opts.approval_wait_seconds) || 20)),
     // Where this chat is shown (terminal, vscode, desktop): only a VS Code window is brought forward on a switch.
     surfaces: await mySurfaces($),
     startedAt,
@@ -568,7 +562,7 @@ async function bringForward($) {
 async function startEars($) {
   try {
     if (!pluginRoot) return
-    const target = isWin ? earsProgram() : pluginRoot + '/bin/SpokelineEars.app'
+    const target = isWin ? earsProgram() : pluginRoot + '/helper/SpokelineEars.app'
     if (!(await $.fs.exists(target))) {
       $.ui.log('the Ears helper is missing, so the microphone is off (' + target + ')')
       return
@@ -586,22 +580,22 @@ async function startEars($) {
 // ---------------------------------------------------------------- the two systems
 //
 // The plugin is the same on macOS and Windows; only the helper program differs:
-// macOS: bin/SpokelineEars.app (Swift), inside the plugin.
+// macOS: helper/SpokelineEars.app (Swift), inside the plugin. (Not in a folder named bin: the plugin directory
+// accepts a bin folder only from Verified organizations.)
 // Windows: SpokelineEars.exe (C#). At 58 MB it is too big to keep inside the plugin, which every Mac user
 // downloads too, so it is a download on the project's GitHub releases page. The first start on Windows
 // fetches it into ~/.spokeline/bin, checks its SHA-256 fingerprint against WIN_EARS, and only then uses it.
 // ears-windows/release.sh publishes a new build and rewrites the WIN_EARS line. A copy built on this
-// computer by ears-windows/build.sh (bin/windows/SpokelineEars.exe in the plugin folder) is used first.
+// computer by ears-windows/build.sh (helper/windows/SpokelineEars.exe in the plugin folder) is used first.
 
 const WIN_EARS = { version: '0.1.1', sha256: 'f9446810ee9f2054e0447e3a6338569bf1364e469dfb5fce180f07b4edb5f6cf' }
 const WIN_EARS_URL = 'https://github.com/Volodymyr-Usov/spokeline/releases/download/ears-windows-' + WIN_EARS.version + '/SpokelineEars.exe'
 let isWin = false
-let pluginData = ''
 let winEars = ''              // where the Windows helper is on this PC
 let winDownloading = false
 
 function earsProgram() {
-  return isWin ? winEars : pluginRoot + '/bin/SpokelineEars.app/Contents/MacOS/SpokelineEars'
+  return isWin ? winEars : pluginRoot + '/helper/SpokelineEars.app/Contents/MacOS/SpokelineEars'
 }
 
 const winPath = p => p.replace(/\//g, '\\')
@@ -612,7 +606,7 @@ async function fileExists($, p) {
 
 /** True when the Windows helper is on this PC. Otherwise starts its download (once) and says false. */
 async function findWindowsHelper($) {
-  const built = pluginRoot + '/bin/windows/SpokelineEars.exe'
+  const built = pluginRoot + '/helper/windows/SpokelineEars.exe'
   if (pluginRoot && (await fileExists($, built))) { winEars = built; return true }
   winEars = base + '/bin/SpokelineEars-' + WIN_EARS.version + '.exe'
   if (await fileExists($, winEars)) return true
@@ -633,7 +627,7 @@ async function downloadWindowsHelper($, dest) {
     notReadyReason = 'could not download its Windows helper (' + why + '). It tries again at your next message.'
     $.ui.log('Spokeline: could not download the Windows helper from ' + WIN_EARS_URL + ': ' + why)
     $.ui.toast('Spokeline: could not download its Windows helper (' + why + '). It tries again at your next message.')
-    try { await $.process.run(['cmd.exe', '/c', 'del', '/f', '/q', winPath(part)]) } catch { /* not there */ }
+    try { await $.fs.remove(part) } catch { /* not there */ }
     return false
   }
   $.ui.toast('Spokeline: downloading its Windows helper (58 MB, once)…')
@@ -663,13 +657,12 @@ async function downloadWindowsHelper($, dest) {
   }
 }
 
-async function makeDirs($, dirs) {
-  for (const d of dirs) {
-    try {
-      if (isWin) await $.process.run([earsProgram(), '--mkdir', d])
-      else await $.process.run(['/bin/mkdir', '-p', d])
-    } catch { /* exists */ }
-  }
+/** Makes sure a folder exists, for a program that writes into it: Claude Code's own file call makes the
+ *  folders on the way when it writes a file, so a small empty marker file is written there. */
+async function makeDir($, dir) {
+  try {
+    if (!(await $.fs.exists(dir + '/.keep'))) await $.fs.write(dir + '/.keep', '')
+  } catch { /* the program reports it if the folder is still missing */ }
 }
 
 
@@ -735,7 +728,6 @@ async function tick($) {
   try {
     await refreshMic($)
     if (installing) await checkInstall($)
-    if (voiceFlow() || approval) await checkPermission($)
     await checkRaise($)
     let st = null
     try { st = await $.fs.stat(inboxPath()) } catch { st = null }
@@ -769,11 +761,11 @@ async function handle($, msg) {
 
   const cmd = parseVoiceCommand(text)
   if (cmd && (cmd !== 'yes' && cmd !== 'no' && cmd !== 'send' && cmd !== 'cancel')) return runCommand($, cmd)
-  if (cmd && (approval || draftWaiting)) return runCommand($, cmd)
+  if (cmd && draftWaiting) return runCommand($, cmd)
 
   // "Switch to photobook": only when the name fits an open chat, or the sentence says "chat" / "window"
   // (then it says which chats are open); anything else ("switch to the dark theme") is a request as before.
-  const sw = !cmd && !approval && !draftWaiting ? switchRequest(text) : null
+  const sw = !cmd && !draftWaiting ? switchRequest(text) : null
   if (sw) {
     const chats = await openChats($)
     if (sw.back) {
@@ -826,7 +818,6 @@ async function runCommand($, cmd) {
       muted = false; $.ui.toast('Spokeline: speaking again'); await heartbeat($); return
     case 'yes':
     case 'no':
-      if (approval) { await answerPermission($, cmd); return }
       if (draftWaiting) return runCommand($, cmd === 'yes' ? 'send' : 'cancel')
       return
     case 'send': {
@@ -1377,6 +1368,7 @@ async function speak($, text) {
       const stop = base + '/voice/tmp/system-stop-' + Date.now()
       killPlayer = () => { $.fs.write(stop, '1').catch(() => {}) }
       await $.process.run([earsProgram(), '--say-system', text, '--stop-file', stop], { timeoutMs: 180000 })
+      $.fs.remove(stop).catch(() => {})
       done = true
     }
     if (!done && !ctl.signal.aborted) {
@@ -1412,7 +1404,7 @@ function stopSpeaking() {
 //
 // The Ears helper downloads the open-source sherpa-onnx engine and the Kokoro voice into ~/.spokeline/voice
 // once, after the person agrees. We run the engine per sentence (the first sentence plays while the next
-// is being made) and play the result with macOS's afplay.
+// is being made), and the helper plays the result.
 
 let pluginRoot = ''
 let voiceOverride = ''
@@ -1439,7 +1431,7 @@ async function speakNatural($, text, ctl) {
   const lexicons = [kokoro + (voice.accent === 'gb' ? '/lexicon-gb-en.txt' : '/lexicon-us-en.txt')]
   if (pluginRoot) lexicons.push(pluginRoot + '/voice/extra-lexicon.txt')
   const tmp = base + '/voice/tmp'
-  await makeDirs($, [tmp])
+  await makeDir($, tmp)
   const tag = 'spokeline-say-' + sessionId
 
   const make = async (sentence) => {
@@ -1471,27 +1463,34 @@ async function speakNatural($, text, ctl) {
   const sentences = splitSentences(prepareForVoice(text))
   if (sentences.length === 0) return true
   const stopFile = tmp + '/' + tag + '-stop-' + Date.now()
-  killPlayer = isWin
-    ? () => { $.fs.write(stopFile, '1').catch(() => {}) }
-    : () => { $.process.run(['/usr/bin/pkill', '-f', tag]).catch(() => {}) }
+  // Stopping: the helper ends the sound as soon as this file appears (on the Mac and on Windows).
+  killPlayer = () => { $.fs.write(stopFile, '1').catch(() => {}) }
+  const forget = (wav) => { if (wav) $.fs.remove(wav).catch(() => {}) }
   let next = make(sentences[0])
-  for (let i = 0; i < sentences.length; i++) {
-    const wav = await next
-    if (ctl.signal.aborted) return true
-    if (!wav) return i > 0          // the first sentence failed: let the system voice say it
-    next = i + 1 < sentences.length ? make(sentences[i + 1]) : null
-    try {
-      // Ears plays on the speakers chosen in the /spokeline menu (on a Mac too; the file name carries `tag`,
-      // so the pkill above still stops it). If Ears cannot play it on a Mac: afplay, on the Mac default.
-      let p = await $.process.run([earsProgram(), '--play', wav, '--stop-file', stopFile], { timeoutMs: 180000 })
-      if (!isWin && p.exitCode !== 0 && !ctl.signal.aborted) p = await $.process.run(['/usr/bin/afplay', wav], { timeoutMs: 180000 })
-      await dlog($, 'play exit=' + p.exitCode + (p.exitCode !== 0 ? ' err=' + String(p.stderr || '').slice(-200) : ''))
-    } catch (err) { await dlog($, 'play failed: ' + errText(err)) }
-    if (isWin) $.process.run([earsProgram(), '--delete', wav]).catch(() => {})
-    else $.process.run(['/bin/rm', '-f', wav]).catch(() => {})
-    if (ctl.signal.aborted) return true
+  try {
+    for (let i = 0; i < sentences.length; i++) {
+      const wav = await next
+      next = null
+      if (ctl.signal.aborted) { forget(wav); return true }
+      if (!wav) return i > 0          // the first sentence failed: let the system voice say it
+      next = i + 1 < sentences.length ? make(sentences[i + 1]) : null
+      let played = false
+      try {
+        // The helper plays it on the speakers chosen in the /spokeline menu.
+        const p = await $.process.run([earsProgram(), '--play', wav, '--stop-file', stopFile], { timeoutMs: 180000 })
+        played = p.exitCode === 0
+        await dlog($, 'play exit=' + p.exitCode + (p.exitCode !== 0 ? ' err=' + String(p.stderr || '').slice(-200) : ''))
+      } catch (err) { await dlog($, 'play failed: ' + errText(err)) }
+      forget(wav)
+      if (ctl.signal.aborted) return true
+      if (!played && i === 0) return false   // the helper could not play it: let the system voice say it
+    }
+    return true
+  } finally {
+    // A sentence still being made when the voice stopped: its sound file is deleted once it is done.
+    if (next) next.then(forget, () => {})
+    $.fs.remove(stopFile).catch(() => {})
   }
-  return true
 }
 
 /** Once per session: offer to download the natural voice. */
@@ -1524,7 +1523,6 @@ async function askToInstall($) {
 }
 
 async function requestInstall($) {
-  await makeDirs($, [base + '/voice'])
   await $.fs.write(base + '/voice/install.request', String(Date.now()))
   installing = true
   await startEars($)
@@ -1548,54 +1546,6 @@ async function checkInstall($) {
   } else {
     setStatus($, 'downloading the natural voice: ' + Math.round((st.progress || 0) * 100) + '%')
   }
-}
-
-// ---------------------------------------------------------------- spoken approvals
-//
-// "Approve by voice" (setting voice_approvals, off unless the person switches it on). Claude Code runs the
-// plugin's PermissionRequest hook (hooks/permission-hook.sh on the Mac, hooks/permission-hook.mjs on Windows)
-// only when a permission box would really be shown to the person. While you are talking by voice, that hook writes the request to
-// ~/.spokeline/permission/<chat id>.json and waits a few seconds for your spoken yes or no, which we write
-// to ~/.spokeline/permission/<chat id>.answer. No answer: the normal box appears.
-
-let lastPermissionId = ''
-
-function permissionPath() { return base + '/permission/' + sessionId + '.json' }
-function answerPath() { return base + '/permission/' + sessionId + '.answer' }
-
-function voiceFlow() {
-  return lastPromptByVoice && !muted && mode !== 'off' && opts.voice_approvals === true && opts.speak_answers !== false
-}
-
-async function checkPermission($) {
-  let req = null
-  try {
-    if (!(await $.fs.exists(permissionPath()))) return
-    req = JSON.parse(await $.fs.read(permissionPath()))
-  } catch { return }
-  if (approval && req && req.id === approval.id && req.state !== 'waiting') {
-    // The hook stopped waiting (timed out): the normal permission box is showing now.
-    approval = null
-    setStatus($, undefined)
-    await heartbeat($)
-    return
-  }
-  if (!req || !req.id || req.id === lastPermissionId || req.state !== 'waiting') return
-  lastPermissionId = req.id
-  approval = { answer: null, id: req.id }
-  await heartbeat($)
-  const what = describeTool(req.tool, req.input)
-  await speak($, 'Claude wants to ' + what + '. Say yes or no.')
-  setStatus($, 'say yes or no… (or answer in the permission box)')
-}
-
-async function answerPermission($, answer) {
-  if (!approval) return
-  const id = approval.id
-  approval = null
-  setStatus($, undefined)
-  try { await $.fs.write(answerPath(), JSON.stringify({ id, answer })) } catch (err) { $.ui.log('answer not saved: ' + errText(err)) }
-  await heartbeat($)
 }
 
 // A small log file per chat (~/.spokeline/log-<chat>.txt) for fixing problems: last 300 lines.

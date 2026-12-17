@@ -1,7 +1,7 @@
 {
   "name": "spokeline",
   "displayName": "Spokeline",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Talk to Claude Code hands-free and hear short spoken answers back. Works in the terminal, the VS Code panel and the desktop app.",
   "author": { "name": "Spokeline", "url": "https://spokeline.dev" },
   "homepage": "https://spokeline.dev",
@@ -86,20 +86,6 @@
       "title": "Check before sending",
       "description": "Put what you said into the input box first and wait for you to say 'send' or 'cancel'.",
       "default": false
-    },
-    "voice_approvals": {
-      "type": "boolean",
-      "title": "Approve by voice",
-      "description": "When Claude asks for permission while you talk to it by voice, read the request aloud and accept 'yes' or 'no' by voice. With no answer, the normal permission box appears. On Windows this needs Node.js.",
-      "default": false
-    },
-    "approval_wait_seconds": {
-      "type": "number",
-      "title": "Seconds to wait for a spoken yes or no",
-      "description": "After this, the normal permission box appears.",
-      "default": 20,
-      "min": 5,
-      "max": 120
     }
   }
 }

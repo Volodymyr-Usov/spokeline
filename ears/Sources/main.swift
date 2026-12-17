@@ -4,7 +4,6 @@ import Speech
 // Test mode: `SpokelineEars --transcribe <audio file> [wake phrase]` prints what on-device recognition
 // hears in the file and whether the wake phrase is found. Used to check recognition without a microphone.
 let args = CommandLine.arguments
-if args.contains("--permission-hook") { PermissionHook.run() }
 // `--play <file> [--stop-file <f>]`: play Spokeline's voice on the speakers chosen in the /spokeline menu.
 if let i = args.firstIndex(of: "--play"), i + 1 < args.count {
     let stop = args.firstIndex(of: "--stop-file").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }

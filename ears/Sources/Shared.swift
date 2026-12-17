@@ -7,14 +7,13 @@ enum Files {
     static var inbox: URL { base.appendingPathComponent("inbox", isDirectory: true) }
     static var config: URL { base.appendingPathComponent("config.json") }
     static var log: URL { base.appendingPathComponent("ears.log") }
-    static var permission: URL { base.appendingPathComponent("permission", isDirectory: true) }
     static var live: URL { base.appendingPathComponent("live", isDirectory: true) }
     /// What the microphone is doing now, for the chats to show all the time (see EarsStateFile).
     static var earsState: URL { base.appendingPathComponent("ears.json") }
 
     static func ensureFolders() {
         let fm = FileManager.default
-        for dir in [base, sessions, inbox, permission, live] {
+        for dir in [base, sessions, inbox, live] {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
     }
