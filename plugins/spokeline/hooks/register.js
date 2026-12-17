@@ -127,8 +127,10 @@ export function register(on, options) {
 
   // The /spokeline menu: a small window in the chat. Tab (or the arrows in the terminal) moves between rows,
   // Enter changes one, and in the terminal 1 to 5 change a row directly.
-  // The menu's name is written out here, not taken from MENU, so the plugin directory's check can read it.
-  on('ui.render', { component: 'Pane', requestId: 'spokeline-menu' }, async ($, e) => {
+  // The plugin directory's check asks for exactly { component: '…' } here, so the menu's name is checked inside:
+  // any other window is left to Claude Code unchanged.
+  on('ui.render', { component: 'Pane' }, async ($, e, next) => {
+    if (e.requestId !== 'spokeline-menu') return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     return h(Box, { flexDirection: 'column' }, ...menuRows($, { Text, Button }, e.surface))
   })

@@ -162,6 +162,28 @@ Its finished notice is kept out of the chat, and Spokeline speaks a short versio
 - **Helper agents' finished notices** are kept out of the chat (see above). Nothing else you or Claude Code
   send is changed.
 
+### What the mod's hooks do
+
+The mod's hooks are its only hooks. None of them allows, blocks or changes a tool call, a permission
+request or the permission mode, and none changes your settings.
+
+- `session.start`: starts Spokeline in the chat and adds the `/spokeline` command;
+- `command.run` (only `/spokeline`): answers the `/spokeline` command;
+- `prompt.autocomplete`: adds the `/spokeline` choices to the list while you type; Claude Code's own stay;
+- `ui.render` on `Pane`: draws the `/spokeline` menu window; any other window is passed on unchanged;
+- `ui.render` on `AbovePrompt`: draws the microphone row above the input box;
+- `ui.close`: notes that the menu window was closed;
+- `prompt.submit`: notes whether a message came from your voice, and keeps the finished notices of its own
+  helper agents out of the chat (see above). It changes no message;
+- `turn.start` and `turn.complete`: note when Claude starts and finishes, to say "got it" and to speak the
+  short answer;
+- `tool.call`: notes what Claude is doing, for the spoken progress lines, and adds what you said while
+  Claude worked to the result of its next step (see above);
+- `tool.call` on `AskUserQuestion`: reads Claude's question aloud. The question is passed on unchanged;
+- `session.end`: marks the chat as closed in its status file.
+
+Spokeline uses no other plugin, and no other plugin's calls.
+
 ## Privacy
 
 - Microphone sound is turned into text on your computer. It is never recorded or sent.
